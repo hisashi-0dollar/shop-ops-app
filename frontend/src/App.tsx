@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
-import { CheckCircle2, Inbox, Plus, RotateCcw } from "lucide-react";
+import { CheckCircle2, Inbox, Plus, RotateCcw, SkipForward } from "lucide-react";
 import { api, GasAuthError, getGasConfig, IS_GAS_MODE } from "./api";
 import { AddTaskModal } from "./components/AddTaskModal";
 import { AutomationPanel } from "./components/AutomationPanel";
+import { BulkSkipModal } from "./components/BulkSkipModal";
 import { GasConfigModal } from "./components/GasConfigModal";
 import { Header } from "./components/Header";
 import { Sidebar } from "./components/Sidebar";
@@ -34,6 +35,7 @@ export default function App() {
   const [completedFilter, setCompletedFilter] = useState<"all" | "共有済" | "未共有">("all");
   const [search, setSearch] = useState("");
   const [addModalOpen, setAddModalOpen] = useState(false);
+  const [bulkSkipModalOpen, setBulkSkipModalOpen] = useState(false);
   const [gasModalOpen, setGasModalOpen] = useState(
     () => IS_GAS_MODE && !getGasConfig().url
   );
@@ -171,6 +173,12 @@ export default function App() {
     } else {
       showToast("タスクを未対応に戻しました");
     }
+    await Promise.all([loadTasks(), loadMeta()]);
+  };
+
+  const handleBulkSkip = async (taskIds: string[], skipReason: string) => {
+    const res = await api.bulkChangeStatus(taskIds, "未共有", skipReason);
+    showToast(`${res.updated_count}件を一括で「未共有」にしました`);
     await Promise.all([loadTasks(), loadMeta()]);
   };
 
@@ -368,10 +376,53 @@ export default function App() {
                         : "共有済・未共有の記録一覧です。「未対応に戻す」で再表示できます。"}
                     </p>
                   </div>
-                  <span className="text-xs font-medium text-slate-500">
-                    {tasks.length}件
-                  </span>
+                  <div className="flex items-center gap-2">
+                    {viewMode === "active" && tasks.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setBulkSkipModalOpen(true)}
+                        className="inline-flex items-center gap-1.5 rounded-full border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-800 shadow-sm transition hover:bg-amber-100"
+                      >
+                        <SkipForward className="h-3.5 w-3.5" />
+                        一括で未共有にする
+                      </button>
+                    )}
+                    <span className="text-xs font-medium text-slate-500">
+                      {tasks.length}件
+                    </span>
+                  </div>
                 </div>
+
+                {/* 絞り込み中インジケーター & ワンタップ解除 */}
+                {(selectedStore !== "全体" ||
+                  selectedCategory !== "すべて" ||
+                  search.trim() !== "") && (
+                  <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-blue-200 bg-blue-50/70 px-3.5 py-2 text-xs text-slate-700">
+                    <span>
+                      絞り込み中：
+                      {selectedStore !== "全体" && (
+                        <strong className="ml-1">{selectedStore}</strong>
+                      )}
+                      {selectedCategory !== "すべて" && (
+                        <strong className="ml-1">[{selectedCategory}]</strong>
+                      )}
+                      {search.trim() !== "" && (
+                        <strong className="ml-1">「{search.trim()}」</strong>
+                      )}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedStore("全体");
+                        setSelectedCategory("すべて");
+                        setSearch("");
+                      }}
+                      className="rounded-full bg-white px-3 py-1 text-[11px] font-medium text-brand-blue ring-1 ring-blue-200 hover:bg-blue-100"
+                    >
+                      絞り込みをすべて解除
+                    </button>
+                  </div>
+                )}
 
                 {errorMsg && (
                   <div className="mb-4 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-700">
@@ -402,9 +453,27 @@ export default function App() {
                     </p>
                     <p className="mt-1 text-xs text-slate-400">
                       {viewMode === "active"
-                        ? "新しいタスクを追加するか、絞込条件を切り替えてください。"
+                        ? counts.未対応 > 0
+                          ? `全体の未対応タスクは ${counts.未対応}件 ありますが、現在の絞り込み条件に一致していません。`
+                          : "新しいタスクを追加するか、データ収集を実行してください。"
                         : "未対応タスクを「共有済」または「未共有」にするとここに表示されます。"}
                     </p>
+                    {viewMode === "active" &&
+                      (selectedStore !== "全体" ||
+                        selectedCategory !== "すべて" ||
+                        search.trim() !== "") && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedStore("全体");
+                            setSelectedCategory("すべて");
+                            setSearch("");
+                          }}
+                          className="mt-3 rounded-full bg-brand-blue px-4 py-1.5 text-xs font-medium text-white hover:bg-brand-blue-hover"
+                        >
+                          絞り込みを解除して全{counts.未対応}件を表示
+                        </button>
+                      )}
                   </div>
                 ) : (
                   <div className="space-y-3 pb-10">
@@ -431,6 +500,20 @@ export default function App() {
         onClose={() => setAddModalOpen(false)}
         onCreate={handleCreateTask}
         defaultStore={selectedStore}
+      />
+
+      <BulkSkipModal
+        open={bulkSkipModalOpen}
+        onClose={() => setBulkSkipModalOpen(false)}
+        tasks={tasks}
+        filterLabel={[
+          selectedStore === "全体" ? "全店舗" : selectedStore,
+          selectedCategory === "すべて" ? "全カテゴリ" : selectedCategory,
+          search.trim() ? `検索「${search.trim()}」` : "",
+        ]
+          .filter(Boolean)
+          .join(" / ")}
+        onBulkSkip={handleBulkSkip}
       />
 
       <GasConfigModal

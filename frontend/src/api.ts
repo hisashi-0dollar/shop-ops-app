@@ -226,6 +226,55 @@ export const api = {
           body: JSON.stringify({ status, skip_reason: skipReason }),
         }),
 
+  bulkChangeStatus: async (
+    taskIds: string[],
+    status: TaskStatusType,
+    skipReason: string = ""
+  ): Promise<{ updated_count: number; task_ids: string[] }> => {
+    if (taskIds.length === 0) {
+      return { updated_count: 0, task_ids: [] };
+    }
+    if (IS_GAS_MODE) {
+      try {
+        return await gasRequest<{ updated_count: number; task_ids: string[] }>(
+          "bulkChangeStatus",
+          {
+            task_ids: taskIds,
+            status,
+            skip_reason: skipReason,
+          }
+        );
+      } catch (err) {
+        // 旧GASバージョンで bulkChangeStatus 未対応時は既存の changeStatus へ自動フォールバック
+        const msg = err instanceof Error ? err.message : "";
+        if (!msg.includes("不明なアクション")) {
+          throw err;
+        }
+        const updated: string[] = [];
+        for (const tid of taskIds) {
+          await gasRequest<Task>("changeStatus", {
+            task_id: tid,
+            status,
+            skip_reason: skipReason,
+          });
+          updated.push(tid);
+        }
+        return { updated_count: updated.length, task_ids: updated };
+      }
+    }
+    return localRequest<{ updated_count: number; task_ids: string[] }>(
+      "/tasks/bulk-status",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          task_ids: taskIds,
+          status,
+          skip_reason: skipReason,
+        }),
+      }
+    );
+  },
+
   deleteTask: (taskId: string) =>
     localRequest<{ deleted: boolean }>(`/tasks/${encodeURIComponent(taskId)}`, {
       method: "DELETE",
